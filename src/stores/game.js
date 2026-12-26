@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { movies, moviesByLanguage } from '../data/movies.js'
-import { db } from '../firebase.js'
+import { db, authReady, describeDbError } from '../firebase.js'
 import { ref as dbRef, set, update, onValue, get, remove, onDisconnect } from 'firebase/database'
 
 const MAX_LIVES = 6
@@ -391,11 +391,18 @@ export const useGameStore = defineStore('game', {
     // ── Online multiplayer ──────────────────────────────────────────────────
 
     async createRoom() {
+      // Rules require a signed-in player; wait for the anonymous session first.
+      await authReady
+
       let code, snap
-      do {
-        code = generateCode()
-        snap = await get(dbRef(db, `rooms/${code}`))
-      } while (snap.exists())
+      try {
+        do {
+          code = generateCode()
+          snap = await get(dbRef(db, `rooms/${code}`))
+        } while (snap.exists())
+      } catch (e) {
+        throw new Error(describeDbError(e, 'Failed to create room.'))
+      }
 
       await set(dbRef(db, `rooms/${code}`), {
         status: 'waiting',
@@ -422,8 +429,15 @@ export const useGameStore = defineStore('game', {
     },
 
     async joinRoom(code) {
+      await authReady
+
       const key = code.toUpperCase()
-      const snap = await get(dbRef(db, `rooms/${key}`))
+      let snap
+      try {
+        snap = await get(dbRef(db, `rooms/${key}`))
+      } catch (e) {
+        throw new Error(describeDbError(e, 'Failed to join room.'))
+      }
       if (!snap.exists()) throw new Error('Room not found')
       const data = snap.val()
       if (data.status !== 'waiting') throw new Error('Room is not available')
@@ -685,6 +699,10 @@ export const useGameStore = defineStore('game', {
       if (this.screen !== 'loading') return false
       const session = getSession()
       if (!session?.roomCode) { this.screen = 'home'; return false }
+
+      // Reconnecting hits the database too, so wait for the anonymous session.
+      await authReady
+
       try {
         const snap = await get(dbRef(db, `rooms/${session.roomCode}`))
         if (!snap.exists()) { clearSession(); this.screen = 'home'; return false }

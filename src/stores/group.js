@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { db } from '../firebase.js'
+import { db, authReady, describeDbError } from '../firebase.js'
 import { ref as dbRef, set, get, update, onValue, off, push } from 'firebase/database'
 
 const LIVES = 6
@@ -53,18 +53,25 @@ export const useGroupStore = defineStore('group', () => {
 
   // ── Room creation ─────────────────────────────────────────────────────────
   async function createRoom(username, rounds) {
+    // Rules require a signed-in player; wait for the anonymous session first.
+    await authReady
+
     myId.value = mkId()
     myName.value = username
     const code = mkCode()
 
-    await set(dbRef(db, `groupRooms/${code}`), {
-      host: myId.value,
-      rounds,
-      status: 'lobby',
-      currentRound: 0,
-      setterOrder: [],
-      players: { [myId.value]: { name: username, totalScore: 0, joinedAt: Date.now() } },
-    })
+    try {
+      await set(dbRef(db, `groupRooms/${code}`), {
+        host: myId.value,
+        rounds,
+        status: 'lobby',
+        currentRound: 0,
+        setterOrder: [],
+        players: { [myId.value]: { name: username, totalScore: 0, joinedAt: Date.now() } },
+      })
+    } catch (e) {
+      throw new Error(describeDbError(e, 'Failed to create room.'))
+    }
 
     roomCode.value = code
     isHost.value = true
@@ -74,7 +81,14 @@ export const useGroupStore = defineStore('group', () => {
   }
 
   async function joinRoom(code, username) {
-    const snap = await get(dbRef(db, `groupRooms/${code}`))
+    await authReady
+
+    let snap
+    try {
+      snap = await get(dbRef(db, `groupRooms/${code}`))
+    } catch (e) {
+      throw new Error(describeDbError(e, 'Failed to join room.'))
+    }
     if (!snap.exists()) throw new Error('Room not found')
     const data = snap.val()
     if (data.status !== 'lobby') throw new Error('Game already started')
@@ -86,9 +100,13 @@ export const useGroupStore = defineStore('group', () => {
     isHost.value = false
     totalRounds.value = data.rounds
 
-    await set(dbRef(db, `groupRooms/${code}/players/${myId.value}`), {
-      name: username, totalScore: 0, joinedAt: Date.now(),
-    })
+    try {
+      await set(dbRef(db, `groupRooms/${code}/players/${myId.value}`), {
+        name: username, totalScore: 0, joinedAt: Date.now(),
+      })
+    } catch (e) {
+      throw new Error(describeDbError(e, 'Failed to join room.'))
+    }
 
     _subscribe(code)
   }

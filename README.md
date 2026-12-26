@@ -155,3 +155,30 @@ For production, scope writes to authenticated users or add rate limiting.
 | Malayalam | 25 |
 
 Movies span a wide difficulty range — classic titles to recent blockbusters.
+
+---
+
+## Realtime Database setup
+
+Online play (both **2 Player** and **Group Play**) runs on the Firebase Realtime
+Database of the `guessmynum` project. Two things have to be true or every room
+fails with `PERMISSION_DENIED`:
+
+1. **Anonymous sign-in is enabled** — Firebase console → Authentication →
+   Sign-in method → Anonymous. The app signs in anonymously on load so the rules
+   below can require a signed-in player instead of leaving the database open.
+2. **The rules in [`database.rules.json`](database.rules.json) are published** —
+   Firebase console → Realtime Database → Rules → paste and Publish, or:
+
+   ```bash
+   npx firebase-tools deploy --only database
+   ```
+
+They scope access to a single six-character room code and deny everything else,
+so nobody can read or wipe the whole database.
+
+Verify it end to end — signs in, creates a room, reads it back, deletes it:
+
+```bash
+node scripts/check-db.mjs
+```
